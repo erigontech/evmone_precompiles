@@ -189,6 +189,20 @@ static_assert(-a == (~a + 1));
 static_assert(+a == a);
 }  // namespace static_test_arith
 
+#if INTX_HAS_BUILTIN_INT128
+TEST(int128, conversion_from_builtin_int128)
+{
+    auto x = builtin_int128{1} << 100;
+    const uint128 a = x;
+    const auto b = uint128{builtin_int128{-1}};
+
+    EXPECT_EQ(a, uint128{1} << 100);
+    EXPECT_EQ(b, ~uint128{});
+    EXPECT_EQ(static_cast<builtin_int128>(a), x);
+    EXPECT_EQ(static_cast<builtin_int128>(b), -1);
+}
+#endif
+
 TEST(int128, numeric_limits)
 {
     static_assert(!std::numeric_limits<uint128>::is_signed);
@@ -469,6 +483,29 @@ TEST(int128, umul)
 
         EXPECT_EQ(generic, best) << x << " x " << y;
         EXPECT_EQ(generic[0], x * y);
+    }
+}
+
+TEST(int128, mac)
+{
+    constexpr auto MAX = ~uint64_t{0};
+    static_assert(mac(MAX, MAX, MAX, MAX) == ~uint128{0});
+    static_assert(mac(1, 2, 3, 4) == 11);
+    static_assert(mac(1, 2, 3, 0) == 7);
+
+    constexpr uint64_t inputs[] = {
+        0, 1, 2, 12243, 682017770, 7043980147839196358, 12005172997151200154u, MAX - 1, MAX};
+    for (const auto a : inputs)
+    {
+        for (const auto x : inputs)
+        {
+            for (const auto y : inputs)
+            {
+                for (const auto c : inputs)
+                    EXPECT_EQ(uint256{mac(a, x, y, c)}, uint256{x} * y + a + c)
+                        << a << " + " << x << " x " << y << " + " << c;
+            }
+        }
     }
 }
 
