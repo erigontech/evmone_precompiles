@@ -1,6 +1,6 @@
 version: 2.1
 orbs:
-  codecov: codecov/codecov@5.4.3
+  codecov: codecov/codecov@6.1.0
   win: circleci/windows@5.0
 
 executors:
@@ -11,6 +11,11 @@ executors:
     docker:
       - image: ethereum/cpp-build-env:24-clang-20
   macos:
+    resource_class: m4pro.medium
+    macos:
+      xcode: 26.5
+  macos-xcode-min:
+    resource_class: m4pro.medium
     macos:
       xcode: 16.4.0
 
@@ -65,6 +70,13 @@ commands:
             $CC --version
             $CXX --version
             cmake --version
+            # In Docker, nproc reports the CPUs of the host, not the CPU limit of the container.
+            if [ -r /sys/fs/cgroup/cpu.max ]; then
+              JOBS=$(awk '$1 != "max" { print int($1 / $2) }' /sys/fs/cgroup/cpu.max)
+            fi
+            JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN)}
+            echo "Build jobs: $JOBS"
+            echo "export CMAKE_BUILD_PARALLEL_LEVEL=$JOBS CTEST_PARALLEL_LEVEL=$JOBS HUNTER_JOBS_NUMBER=$JOBS" >> "$BASH_ENV"
       - checkout
       - run:
           name: "Configure"
@@ -72,13 +84,13 @@ commands:
       - run:
           name: "Build"
           command: |
-            cmake --build ~/build --parallel
+            cmake --build ~/build
             cmake --build ~/build --target package
       - run:
           name: "Test"
           working_directory: ~/build
           command: |
-            ctest -j4 --output-on-failure --schedule-random -R ${TESTS_FILTER:-'.*'}
+            ctest --output-on-failure --schedule-random -R ${TESTS_FILTER:-'.*'}
       - run:
           name: "Install"
           command: cmake --build ~/build --target install
@@ -143,6 +155,28 @@ commands:
           path: ~/coverage
           destination: coverage
 
+  collect_coverage_clang:
+    description: "Collect coverage data (clang)"
+    steps:
+      - run:
+          name: "Collect coverage data (clang)"
+          working_directory: ~/build
+          command: |
+            ARGS="test/intx-unittests -Xdemangler llvm-cxxfilt -instr-profile=intx.profdata"
+
+            mkdir ~/coverage
+            llvm-profdata merge -sparse *.profraw -o intx.profdata
+
+            llvm-cov export -format=lcov $ARGS -skip-expansions -skip-branches > ~/coverage/coverage.lcov
+
+            llvm-cov show $ARGS -format=html -show-directory-coverage -show-line-counts-or-regions -o ~/coverage/html
+
+            llvm-cov report $ARGS > ~/coverage/report.txt
+            llvm-cov report $ARGS -use-color
+      - store_artifacts:
+          path: ~/coverage
+          destination: coverage
+
   upload_coverage:
     description: "Upload coverage data"
     parameters:
@@ -152,8 +186,44 @@ commands:
       - codecov/upload:
           plugins: noop
           disable_search: true
-          files: ../build/coverage.json
+          files: ../build/coverage.json,../coverage/coverage.lcov
           flags: <<parameters.flags>>
+
+  fuzz:
+    description: "Fuzz with the cached corpus"
+    parameters:
+      arch:
+        type: string
+    steps:
+      - restore_cache:
+          name: "Restore fuzzing corpus"
+          key: corpus-<<parameters.arch>>
+      - run:
+          name: "Fuzzing"
+          working_directory: ~/build
+          command: |
+            # The -fork parent exits without freeing its list of worker threads.
+            echo leak:fuzzer::FuzzWithFork > ~/lsan.supp
+            LSAN_OPTIONS=suppressions=$HOME/lsan.supp \
+            test/intx-fuzzer ~/corpus -create_missing_dirs=1 -fork=$CTEST_PARALLEL_LEVEL -use_value_profile=1 -max_len=4096 -entropic_scale_per_exec_time=1 -max_total_time=300 2>&1 | sed '/NEW_FUNC/d'
+      - run:
+          name: "Minimize fuzzing corpus"
+          working_directory: ~/build
+          command: |
+            test/intx-fuzzer -merge=1 -create_missing_dirs=1 -use_value_profile=1 -max_len=4096 ~/corpus-min ~/corpus
+            rm -rf ~/corpus
+            mv ~/corpus-min ~/corpus
+      - save_cache:
+          name: "Save fuzzing corpus"
+          key: corpus-<<parameters.arch>>-{{ epoch }}
+          paths:
+            - ~/corpus
+      - run:
+          name: "Archive fuzzing corpus"
+          command: tar -czf ~/corpus-<<parameters.arch>>.tar.gz -C ~ --transform='s,^corpus,corpus-<<parameters.arch>>,' corpus
+      - store_artifacts:
+          path: ~/corpus-<<parameters.arch>>.tar.gz
+          destination: corpus-<<parameters.arch>>.tar.gz
 
 
 jobs:
@@ -197,6 +267,17 @@ jobs:
       - collect_coverage_gcc
       - upload_coverage:
           flags: gcc
+      - run:
+          name: "Collect coverage data for SonarQube Cloud"
+          working_directory: ~/build
+          # The failing side of the assertions cannot be covered: exclude their branches.
+          command: |
+            mkdir -p ~/sonar
+            gcovr --filter ~/project --exclude-branches-by-pattern '.*(INTX_REQUIRE|assert)\(.*' --sonarqube ~/sonar/coverage.xml
+      - persist_to_workspace:
+          root: ~/sonar
+          paths:
+            - coverage.xml
 
   linux-clang-coverage:
     environment:
@@ -206,29 +287,19 @@ jobs:
     steps:
       - install_deps
       - build_and_test
-      - run:
-          name: "Coverage"
-          working_directory: ~/build
-          command: |
-            mkdir coverage
-            find -name '*.profraw'
-            llvm-profdata merge *.profraw -o intx.profdata
-            llvm-cov report -use-color -instr-profile intx.profdata -Xdemangler llvm-cxxfilt test/intx-unittests
-            llvm-cov report -instr-profile intx.profdata -Xdemangler llvm-cxxfilt test/intx-unittests > coverage/report.txt
-            llvm-cov show -format=html -instr-profile intx.profdata -Xdemangler llvm-cxxfilt -region-coverage-lt=100 test/intx-unittests > coverage/missing.html
-            llvm-cov show -format=html -instr-profile intx.profdata -Xdemangler llvm-cxxfilt test/intx-unittests > coverage/full.html
-            llvm-cov export -instr-profile intx.profdata -format=lcov test/intx-unittests > coverage.lcov
-      - store_artifacts:
-          path: ~/build/coverage
-          destination: coverage
+      - collect_coverage_clang
 
 
   linux-clang-sanitizers:
     environment:
       BUILD_TYPE: RelWithDebInfo
-      CMAKE_OPTIONS: -DSANITIZE=address,undefined,implicit-conversion,nullability -DCMAKE_CXX_CLANG_TIDY=clang-tidy
+      # Strict C++20 (no GNU extensions): with libstdc++ before 16 __int128 is not an integral type.
+      CMAKE_OPTIONS: -DINTX_ASSERTIONS=ON -DSANITIZE=address,undefined,implicit-conversion,nullability -DCMAKE_CXX_CLANG_TIDY=clang-tidy -DCMAKE_CXX_EXTENSIONS=OFF
+      # Uninitialized locals get a garbage pattern, so reading one changes the result.
+      CXXFLAGS: -ftrivial-auto-var-init=pattern
       UBSAN_OPTIONS: halt_on_error=1
     executor: linux-clang-latest
+    resource_class: large
     steps:
       - install_deps
       - build_and_test
@@ -237,7 +308,10 @@ jobs:
   linux-gcc-sanitizers:
     environment:
       BUILD_TYPE: RelWithDebInfo
-      CMAKE_OPTIONS: -DSANITIZE=address,pointer-compare,pointer-subtract,leak,undefined
+      CMAKE_OPTIONS: -DINTX_ASSERTIONS=ON -DSANITIZE=address,pointer-compare,pointer-subtract,leak,undefined
+      # _GLIBCXX_ASSERTIONS checks the bounds of std::span and std::array, also inside an object.
+      # Uninitialized locals get a garbage pattern, so reading one changes the result.
+      CXXFLAGS: -D_GLIBCXX_ASSERTIONS -ftrivial-auto-var-init=pattern
       ASAN_OPTIONS: detect_invalid_pointer_pairs=2
       UBSAN_OPTIONS: halt_on_error=1
     executor: linux-gcc-latest
@@ -259,7 +333,7 @@ jobs:
     environment:
       BUILD_TYPE: Release
     machine:
-      image: ubuntu-2204:2023.02.1
+      image: ubuntu-2604:2026.10.1
       resource_class: arm.medium
     steps:
       - build_and_test
@@ -299,25 +373,52 @@ jobs:
   fuzzing:
     environment:
       - BUILD_TYPE: Release
-      - CMAKE_OPTIONS: -DINTX_FUZZING=ON
+      - CMAKE_OPTIONS: -DINTX_FUZZING=ON -DINTX_ASSERTIONS=ON
     executor: linux-clang-latest
     steps:
       - install_deps
       - build_and_test
       - benchmark
-      - restore_cache:
-          keys:
-            - corpus
+      - fuzz:
+          arch: amd64
+
+  fuzzing-arm64:
+    environment:
+      BUILD_TYPE: Release
+      CMAKE_OPTIONS: -DINTX_FUZZING=ON -DINTX_ASSERTIONS=ON -DINTX_BENCHMARKING=OFF
+      CC: clang-22
+      CXX: clang++-22
+    machine:
+      image: ubuntu-2604:2026.10.1
+      resource_class: arm.medium
+    steps:
       - run:
-          name: "Fuzzing"
-          working_directory: ~/build
+          name: "Install dependencies"
           command: |
-            mkdir -p ~/corpus
-            test/intx-fuzzer ~/corpus -fork=4 -use_value_profile=1 -max_len=129 -runs=1000000
-      - save_cache:
-          key: corpus-{{ epoch }}
-          paths:
-            - ~/corpus
+            sudo apt -q update
+            sudo apt install -qy clang-22 libclang-rt-22-dev libgmp-dev
+      - build_and_test
+      - fuzz:
+          arch: arm64
+
+  fuzzing-32bit:
+    environment:
+      BUILD_TYPE: Release
+      CMAKE_OPTIONS: -DCMAKE_TOOLCHAIN_FILE=~/project/cmake/toolchains/32bit.cmake -DINTX_FUZZING=ON -DINTX_ASSERTIONS=ON -DINTX_BENCHMARKING=OFF
+      CC: clang-22
+      CXX: clang++-22
+    machine:
+      image: ubuntu-2604:2026.10.1
+    steps:
+      - run:
+          name: "Install dependencies"
+          command: |
+            sudo dpkg --add-architecture i386
+            sudo apt -q update
+            sudo apt install -qy clang-22 libclang-rt-22-dev g++-multilib libgmp-dev:i386
+      - build_and_test
+      - fuzz:
+          arch: i386
 
   macos:
     environment:
@@ -330,6 +431,27 @@ jobs:
             HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake gmp
       - build_and_test
       - benchmark
+
+  macos-coverage:
+    environment:
+      BUILD_TYPE: Coverage
+      TESTS_FILTER: unittests
+    # The codecov orb installs gpg with Homebrew, which fails on the macOS 26 image of Xcode 26:
+    # https://github.com/codecov/codecov-circleci-orb/issues/268
+    executor: macos-xcode-min
+    steps:
+      - run:
+          name: "Install deps"
+          command: |
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake gmp
+      - build_and_test
+      - run:
+          name: "Use the LLVM tools of Xcode"
+          command: |
+            echo "export PATH=\"$(dirname "$(xcrun -f llvm-cov)"):\$PATH\"" >> "$BASH_ENV"
+      - collect_coverage_clang
+      - upload_coverage:
+          flags: macos
 
   windows-32bit:
     executor: win/server-2022
@@ -354,12 +476,60 @@ jobs:
 
   cmake-min:
     docker:
-      - image: cimg/base:current-22.04
+      - image: cimg/base:current-24.04
     steps:
       - install_cmake:
           version: 3.16.3
       - install_deps
       - build_and_test
+
+  sonarcloud:
+    environment:
+      SONAR_SCANNER_VERSION: 8.4.0.16527
+    executor: linux-clang-latest
+    resource_class: large  # 4 CPUs: the analysis runs one compilation unit per CPU.
+    steps:
+      - run:
+          name: "Check the SonarQube Cloud token"
+          command: |
+            # Pull requests from forks do not get the token.
+            if [ -z "$SONAR_TOKEN" ]; then
+              echo "SONAR_TOKEN is not set: skipping the analysis"
+              circleci-agent step halt
+            fi
+      - checkout:
+          method: full
+      - attach_workspace:
+          at: ~/sonar
+      - run:
+          name: "Install dependencies"
+          command: |
+            sudo apt -q update
+            sudo apt install -qy libgmp-dev unzip
+      - run:
+          name: "Install SonarScanner"
+          working_directory: ~/
+          command: |
+            curl -sSL -o sonar-scanner.zip https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-$SONAR_SCANNER_VERSION-linux-x64.zip
+            unzip -q sonar-scanner.zip
+            mv sonar-scanner-$SONAR_SCANNER_VERSION-linux-x64 sonar-scanner
+      - run:
+          name: "Configure"
+          # The compilation database gives the analysis the compiler options, e.g. the C++ standard.
+          command: cmake -B ~/build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DINTX_FUZZING=ON
+      - run:
+          name: "Analyze"
+          command: |
+            # test/integration has the Conan test package, which the Python analysis takes for tests.
+            ~/sonar-scanner/bin/sonar-scanner \
+              -Dsonar.host.url=https://sonarcloud.io \
+              -Dsonar.organization=chfast \
+              -Dsonar.projectKey=chfast_intx \
+              '-Dsonar.exclusions=test/integration/**' \
+              -Dsonar.cfamily.compile-commands=$HOME/build/compile_commands.json \
+              -Dsonar.coverageReportPaths=$HOME/sonar/coverage.xml \
+              '-Dsonar.coverage.exclusions=test/**,examples/**,conanfile.py' \
+              -Dsonar.python.version=3
 
 workflows:
   version: 2
@@ -375,10 +545,16 @@ workflows:
       - linux-32bit
       - linux-32bit-coverage
       - fuzzing
+      - fuzzing-arm64
+      - fuzzing-32bit
       - macos
+      - macos-coverage
       - cmake-min
       - arm64
       - powerpc64
       - windows-32bit
       - windows-debug
       - windows-release
+      - sonarcloud:
+          requires:
+            - linux-gcc-coverage

@@ -94,6 +94,57 @@ TYPED_TEST(uint_test, negation_overflow)
     EXPECT_EQ(-m, m);
 }
 
+TYPED_TEST(uint_test, unary_plus)
+{
+    const auto x = ~TypeParam{} << 1;
+    const auto& y = +x;
+    EXPECT_EQ(y, x);
+    EXPECT_NE(&y, &x);
+}
+
+TYPED_TEST(uint_test, increment)
+{
+    static_assert([] {
+        TypeParam x;
+        return ++x;
+    }() == 1);
+    static_assert([] {
+        TypeParam x;
+        return x++;
+    }() == 0);
+    static_assert([] {
+        TypeParam x = 1;
+        return --x;
+    }() == 0);
+    static_assert([] {
+        TypeParam x = 1;
+        return x--;
+    }() == 1);
+
+    // The carry and the borrow cross all the words.
+    const auto max = ~TypeParam{};
+    const auto top = TypeParam{1} << (sizeof(TypeParam) * 8 - 64);
+    const auto below_top = top - 1;
+
+    auto a = max;
+    EXPECT_EQ(++a, 0);
+    EXPECT_EQ(a, 0);
+    EXPECT_EQ(--a, max);
+    EXPECT_EQ(a, max);
+
+    auto b = below_top;
+    EXPECT_EQ(b++, below_top);
+    EXPECT_EQ(b, top);
+    EXPECT_EQ(b--, top);
+    EXPECT_EQ(b, below_top);
+}
+
+TYPED_TEST(uint_test, carry_in)
+{
+    EXPECT_EQ(addc(~TypeParam{0}, TypeParam{0}, true).value, 0);
+    EXPECT_EQ(subc(TypeParam{0}, TypeParam{0}, true).value, ~TypeParam{0});
+}
+
 TYPED_TEST(uint_test, count_significant_words_64)
 {
     TypeParam x;
@@ -127,6 +178,15 @@ TYPED_TEST(uint_test, bswap)
 {
     auto x = TypeParam{1};
     EXPECT_EQ(bswap(x), x << ((sizeof(x) - 1) * 8));
+
+    TypeParam y;
+    TypeParam expected;
+    for (size_t i = 0; i < sizeof(y); ++i)
+    {
+        y = (y << 8) | TypeParam{i + 1};                        // Big-endian bytes: 1, 2, 3, ...
+        expected = (expected << 8) | TypeParam{sizeof(y) - i};  // Reversed: ..., 3, 2, 1.
+    }
+    EXPECT_EQ(bswap(y), expected);
 }
 
 TYPED_TEST(uint_test, endianness)
@@ -292,6 +352,52 @@ TYPED_TEST(uint_test, typed_store)
     EXPECT_EQ(s.bytes[sizeof(x) - 1], 2);
 }
 
+TYPED_TEST(uint_test, be_store_all_bytes)
+{
+    TypeParam x;
+    for (size_t i = 0; i < sizeof(x); ++i)
+        x = (x << 8) | TypeParam{i + 1};  // Big-endian bytes: 1, 2, 3, ...
+
+    uint8_t data[sizeof(x)]{};
+    be::store(data, x);
+    uint8_t span_data[sizeof(x)]{};
+    be::store(std::span<uint8_t, sizeof(x)>{span_data}, x);
+    uint8_t unsafe_data[sizeof(x)]{};
+    be::unsafe::store(unsafe_data, x);
+    const auto s = be::store<storage<sizeof(x)>>(x);
+    for (size_t i = 0; i < sizeof(x); ++i)
+    {
+        EXPECT_EQ(data[i], i + 1);
+        EXPECT_EQ(span_data[i], i + 1);
+        EXPECT_EQ(unsafe_data[i], i + 1);
+        EXPECT_EQ(s.bytes[i], i + 1);
+    }
+}
+
+namespace
+{
+template <size_t M, typename T>
+void expect_be_trunc(const T& x)
+{
+    uint8_t data[M]{};
+    be::trunc(data, x);
+    for (size_t i = 0; i < M; ++i)
+        EXPECT_EQ(data[i], sizeof(x) - M + i + 1);
+}
+}  // namespace
+
+TYPED_TEST(uint_test, be_trunc_all_bytes)
+{
+    TypeParam x;
+    for (size_t i = 0; i < sizeof(x); ++i)
+        x = (x << 8) | TypeParam{i + 1};  // Big-endian bytes: 1, 2, 3, ...
+
+    // The remaining bytes: 0, 4 and 7.
+    expect_be_trunc<sizeof(x) - 8>(x);
+    expect_be_trunc<sizeof(x) - 4>(x);
+    expect_be_trunc<sizeof(x) - 1>(x);
+}
+
 TYPED_TEST(uint_test, typed_trunc)
 {
     const auto x = TypeParam{0xaabb};
@@ -346,6 +452,25 @@ TYPED_TEST(uint_test, string_conversions)
         auto x = from_string<TypeParam>(s);
         EXPECT_EQ(x, v);
     }
+
+    // The most hex digits that fit.
+    EXPECT_EQ(from_string<TypeParam>("0x" + hex(~TypeParam{0})), ~TypeParam{0});
+}
+
+TYPED_TEST(uint_test, from_string_overflow)
+{
+    const auto max = std::numeric_limits<TypeParam>::max();
+    const auto dec = to_string(max);
+    const auto hex_digits = hex(max);
+    EXPECT_EQ(from_string<TypeParam>(dec), max);
+    EXPECT_EQ(from_string<TypeParam>("00" + dec), max);
+    EXPECT_EQ(from_string<TypeParam>("0x00" + hex_digits), max);
+
+    auto max_plus_1 = dec;  // The max() = 2^N - 1 ends with the digit 5.
+    ++max_plus_1.back();
+    for (const auto& s : {max_plus_1, std::string(dec.size(), '9'), dec + "0",
+             "0x1" + std::string(hex_digits.size(), '0')})
+        EXPECT_THROW_MESSAGE(from_string<TypeParam>(s), std::out_of_range, s.c_str());
 }
 
 TYPED_TEST(uint_test, to_string_base)
@@ -358,6 +483,24 @@ TYPED_TEST(uint_test, to_string_base)
     EXPECT_EQ(to_string(x, 36), "sg");
     EXPECT_EQ(to_string(x, 2), "10000000000");
     EXPECT_EQ(to_string(x, 8), "2000");
+    EXPECT_EQ(to_string(TypeParam{0}, 2), "0");
+    EXPECT_EQ(to_string(TypeParam{0}), "0");
+    EXPECT_EQ(hex(TypeParam{0}), "0");
+    EXPECT_EQ(hex(TypeParam{0xfedcba9876543210}), "fedcba9876543210");
+    EXPECT_EQ(hex(TypeParam{1} << 64), "1" + std::string(16, '0'));
+    EXPECT_EQ(hex((TypeParam{1} << 64) | 1), "1" + std::string(15, '0') + "1");
+
+    // Decimal: two chunks of 19 digits, without and with a leading digit.
+    const auto e38 = TypeParam{10000000000000000000u} * 10000000000000000000u;
+    EXPECT_EQ(to_string(e38 - 1), std::string(38, '9'));
+    EXPECT_EQ(to_string(e38), "1" + std::string(38, '0'));
+
+    // Numbers of multiple chunks of digits.
+    constexpr auto num_bits = TypeParam::num_bits;
+    const auto max = ~TypeParam{0};
+    EXPECT_EQ(hex(max), std::string(num_bits / 4, 'f'));
+    EXPECT_EQ(hex(TypeParam{1} << (num_bits - 1)), "8" + std::string(num_bits / 4 - 1, '0'));
+    EXPECT_EQ(to_string(max, 2), std::string(num_bits, '1'));
 }
 
 TYPED_TEST(uint_test, as_bytes)
