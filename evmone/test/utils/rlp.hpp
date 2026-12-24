@@ -5,6 +5,7 @@
 #pragma once
 
 #include <evmc/bytes.hpp>
+#include <evmone/common.hpp>
 #include <intx/intx.hpp>
 #include <test/state/rlp_common.hpp>
 #include <cassert>
@@ -50,8 +51,9 @@ template <typename InputIterator>
 inline bytes encode_container(InputIterator begin, InputIterator end);
 }  // namespace internal
 
-inline bytes_view trim(bytes_view b) noexcept
+inline bytes_view trim(std::span<const uint8_t> s) noexcept
 {
+    bytes_view b{s.data(), s.size()};
     b.remove_prefix(std::min(b.find_first_not_of(uint8_t{0x00}), b.size()));
     return b;
 }
@@ -72,18 +74,28 @@ inline bytes encode(bytes_view data)
     return encoded;
 }
 
+inline bytes encode(const Address& addr)
+{
+    return encode({addr.bytes, sizeof(addr)});
+}
+
+inline bytes encode(const Bytes32& b)
+{
+    return encode({b.bytes, sizeof(b)});
+}
+
 inline bytes encode(uint64_t x)
 {
     uint8_t b[sizeof(x)];
     intx::be::store(b, x);
-    return encode(trim({b, sizeof(b)}));
+    return encode(trim(b));
 }
 
 inline bytes encode(const intx::uint256& x)
 {
     uint8_t b[sizeof(x)];
     intx::be::store(b, x);
-    return encode(trim({b, sizeof(b)}));
+    return encode(trim(b));
 }
 
 template <typename T>
