@@ -76,6 +76,19 @@ TEST(builtins, shl)
         shl(as_words(ri), as_words(std::as_const(ri)), s);
         EXPECT_EQ(ri, x << s) << s;
 
+        intx::uint<320> ri1{x};  // In place with the additional word.
+        shl(as_words(ri1), as_words(std::as_const(ri1)).first<4>(), s);
+        EXPECT_EQ(ri1, intx::uint<320>{x} << s) << s;
+
+        // Single word.
+        const auto x1 = as_words(x).first<1>();
+        intx::uint128 r2;
+        shl(as_words(r2), x1, s);
+        EXPECT_EQ(r2, intx::uint128{x[0]} << s) << s;
+        r2 = 0;
+        shl(as_words(r2).first<1>(), x1, s);
+        EXPECT_EQ(r2, x[0] << s) << s;
+
         // Dynamic sizes.
         intx::uint<320> rd;
         const std::span<const uint64_t> xd{as_words(x)};
@@ -84,6 +97,12 @@ TEST(builtins, shl)
         rd = 0;
         shl(std::span<uint64_t>{as_words(rd)}.first(4), xd, s);
         EXPECT_EQ(rd, intx::uint<320>{x << s}) << s;
+
+        // Empty x.
+        shl(std::span<uint64_t>{}, std::span<const uint64_t>{}, s);
+        uint64_t top = 1;
+        shl(std::span{&top, 1}, std::span<const uint64_t>{}, s);
+        EXPECT_EQ(top, 0u) << s;
     }
 
     static_assert([] {
@@ -105,6 +124,16 @@ TEST(builtins, shr)
         auto ri = x;  // In place.
         shr(as_words(ri), as_words(std::as_const(ri)), s);
         EXPECT_EQ(ri, x >> s) << s;
+
+        // Single word.
+        intx::uint128 r1 = 0;
+        shr(as_words(r1).first(1), as_words(x).first(1), s);
+        EXPECT_EQ(r1, x[0] >> s) << s;
+
+        // Empty x.
+        uint64_t guard = 1;
+        shr(std::span{&guard, 0}, std::span<const uint64_t>{}, s);
+        EXPECT_EQ(guard, 1u) << s;
     }
 
     static_assert([] {

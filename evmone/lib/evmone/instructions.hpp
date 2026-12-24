@@ -297,7 +297,7 @@ inline Result exp(StackTop stack, int64_t gas_left, ExecutionState& state) noexc
 
     const auto exponent_significant_bytes =
         static_cast<int>(intx::count_significant_bytes(exponent));
-    const auto exponent_cost = state.rev >= EVMC_SPURIOUS_DRAGON ? 50 : 10;
+    const auto exponent_cost = state.rev >= Revision::SPURIOUS_DRAGON ? 50 : 10;
     const auto additional_cost = exponent_significant_bytes * exponent_cost;
     if ((gas_left -= additional_cost) < 0)
         return {EVMC_OUT_OF_GAS, gas_left};
@@ -466,7 +466,7 @@ inline Result balance(StackTop stack, int64_t gas_left, ExecutionState& state) n
     auto& x = stack.top();
     const auto addr = intx::be::trunc<evmc::address>(x);
 
-    if (state.rev >= EVMC_BERLIN && state.host.access_account(addr) == EVMC_ACCESS_COLD)
+    if (state.rev >= Revision::BERLIN && state.host.access_account(addr) == EVMC_ACCESS_COLD)
     {
         if ((gas_left -= additional_cold_account_access(state.rev)) < 0)
             return {EVMC_OUT_OF_GAS, gas_left};
@@ -622,7 +622,7 @@ inline Result extcodesize(StackTop stack, int64_t gas_left, ExecutionState& stat
     auto& x = stack.top();
     const auto addr = intx::be::trunc<evmc::address>(x);
 
-    if (state.rev >= EVMC_BERLIN && state.host.access_account(addr) == EVMC_ACCESS_COLD)
+    if (state.rev >= Revision::BERLIN && state.host.access_account(addr) == EVMC_ACCESS_COLD)
     {
         if ((gas_left -= additional_cold_account_access(state.rev)) < 0)
             return {EVMC_OUT_OF_GAS, gas_left};
@@ -646,7 +646,7 @@ inline Result extcodecopy(StackTop stack, int64_t gas_left, ExecutionState& stat
     if (const auto cost = copy_cost(s); (gas_left -= cost) < 0)
         return {EVMC_OUT_OF_GAS, gas_left};
 
-    if (state.rev >= EVMC_BERLIN && state.host.access_account(addr) == EVMC_ACCESS_COLD)
+    if (state.rev >= Revision::BERLIN && state.host.access_account(addr) == EVMC_ACCESS_COLD)
     {
         if ((gas_left -= additional_cold_account_access(state.rev)) < 0)
             return {EVMC_OUT_OF_GAS, gas_left};
@@ -667,7 +667,7 @@ inline Result extcodecopy(StackTop stack, int64_t gas_left, ExecutionState& stat
 
 inline void returndatasize(StackTop stack, ExecutionState& state) noexcept
 {
-    stack.push(state.return_data.size());
+    stack.push(state.memory.return_data().size());
 }
 
 inline Result returndatacopy(StackTop stack, int64_t gas_left, ExecutionState& state) noexcept
@@ -682,18 +682,20 @@ inline Result returndatacopy(StackTop stack, int64_t gas_left, ExecutionState& s
     const auto dst = static_cast<size_t>(mem_index);
     const auto s = static_cast<size_t>(size);
 
-    if (state.return_data.size() < input_index)
+    // After check_memory(), which may move the return data.
+    const auto return_data = state.memory.return_data();
+    if (return_data.size() < input_index)
         return {EVMC_INVALID_MEMORY_ACCESS, gas_left};
     const auto src = static_cast<size_t>(input_index);
 
-    if (src + s > state.return_data.size())
+    if (src + s > return_data.size())
         return {EVMC_INVALID_MEMORY_ACCESS, gas_left};
 
     if (const auto cost = copy_cost(s); (gas_left -= cost) < 0)
         return {EVMC_OUT_OF_GAS, gas_left};
 
     if (s > 0)
-        std::memcpy(&state.memory[dst], &state.return_data[src], s);
+        std::memcpy(&state.memory[dst], &return_data[src], s);
 
     return {EVMC_SUCCESS, gas_left};
 }
@@ -703,7 +705,7 @@ inline Result extcodehash(StackTop stack, int64_t gas_left, ExecutionState& stat
     auto& x = stack.top();
     const auto addr = intx::be::trunc<evmc::address>(x);
 
-    if (state.rev >= EVMC_BERLIN && state.host.access_account(addr) == EVMC_ACCESS_COLD)
+    if (state.rev >= Revision::BERLIN && state.host.access_account(addr) == EVMC_ACCESS_COLD)
     {
         if ((gas_left -= additional_cold_account_access(state.rev)) < 0)
             return {EVMC_OUT_OF_GAS, gas_left};
@@ -972,7 +974,7 @@ inline code_iterator dupn(StackTop stack, ExecutionState& state, code_iterator p
     }
 
     // Stack overflow is checked by check_requirements() (stack_height_change=+1).
-    const auto stack_size = stack.end() - state.stack_space.bottom();
+    const auto stack_size = stack.end() - state.stack_bottom;
     if (*n > stack_size)
     {
         state.status = EVMC_STACK_UNDERFLOW;
@@ -992,7 +994,7 @@ inline code_iterator swapn(StackTop stack, ExecutionState& state, code_iterator 
         return nullptr;
     }
 
-    if (const auto stack_size = stack.end() - state.stack_space.bottom(); *n >= stack_size)
+    if (const auto stack_size = stack.end() - state.stack_bottom; *n >= stack_size)
     {
         state.status = EVMC_STACK_UNDERFLOW;
         return nullptr;
@@ -1012,7 +1014,7 @@ inline code_iterator exchange(StackTop stack, ExecutionState& state, code_iterat
     }
 
     const auto [n, m] = *decoded;
-    if (const auto stack_size = stack.end() - state.stack_space.bottom(); m >= stack_size)
+    if (const auto stack_size = stack.end() - state.stack_bottom; m >= stack_size)
     {
         state.status = EVMC_STACK_UNDERFLOW;
         return nullptr;
@@ -1114,21 +1116,22 @@ inline TermResult selfdestruct(StackTop stack, int64_t gas_left, ExecutionState&
 
     const auto beneficiary = intx::be::trunc<evmc::address>(stack[0]);
 
-    if (state.rev >= EVMC_BERLIN && state.host.access_account(beneficiary) == EVMC_ACCESS_COLD)
+    if (state.rev >= Revision::BERLIN && state.host.access_account(beneficiary) == EVMC_ACCESS_COLD)
     {
         if ((gas_left -= cold_account_access(state.rev)) < 0)
             return {EVMC_OUT_OF_GAS, gas_left};
     }
 
-    if (state.rev >= EVMC_TANGERINE_WHISTLE)
+    if (state.rev >= Revision::TANGERINE_WHISTLE)
     {
-        if (state.rev == EVMC_TANGERINE_WHISTLE || state.host.get_balance(state.msg->recipient))
+        if (state.rev == Revision::TANGERINE_WHISTLE ||
+            state.host.get_balance(state.msg->recipient))
         {
             // After TANGERINE_WHISTLE apply additional cost of
             // sending value to a non-existing account.
             if (!state.host.account_exists(beneficiary))
             {
-                if (state.rev >= EVMC_AMSTERDAM)
+                if (state.rev >= Revision::AMSTERDAM)
                 {
                     // Balance update costs ACCOUNT_WRITE, charged first so in case of OOG
                     // the state-gas is not consumed.
@@ -1148,7 +1151,7 @@ inline TermResult selfdestruct(StackTop stack, int64_t gas_left, ExecutionState&
 
     const auto first_time = state.host.selfdestruct(state.msg->recipient, beneficiary);
 
-    if (first_time && state.rev < EVMC_LONDON)
+    if (first_time && state.rev < Revision::LONDON)
         state.gas_refund += 24000;
 
     return {EVMC_SUCCESS, gas_left};

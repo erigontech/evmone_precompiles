@@ -4,7 +4,9 @@
 
 #include "evm_fixture.hpp"
 #include <evmone/instructions_traits.hpp>
+#include <evmone/vm_context.hpp>
 #include <algorithm>
+#include <csignal>
 
 using namespace evmone;
 using namespace evmc::literals;
@@ -90,6 +92,35 @@ TEST_P(evm, memory_grow_by_word_zeros)
     execute(push(0) + 4 * (mload(OP_MSIZE) + OP_OR) + ret_top());
     EXPECT_STATUS(EVMC_SUCCESS);
     EXPECT_OUTPUT_INT(0);
+}
+
+/// The largest EVM memory of the outermost execution: the rest of a segment.
+constexpr auto MAX_MEMORY_SIZE = SEGMENT_SIZE - STACK_SPACE_SIZE;
+
+TEST_P(evm, memory_max_size)
+{
+    execute(mstore(MAX_MEMORY_SIZE - 32, 0));
+    EXPECT_STATUS(EVMC_SUCCESS);
+}
+
+TEST_P(evm, memory_above_max_size)
+{
+    const bytecode codes[]{
+        mstore(MAX_MEMORY_SIZE, 0),
+        // The growth by one word.
+        mstore(MAX_MEMORY_SIZE - 32, 0) + mstore(MAX_MEMORY_SIZE, 0),
+    };
+    for (const auto& code : codes)
+    {
+        EXPECT_DEATH(
+            {
+                // Exit on abort to write the coverage profile.
+                std::signal(SIGABRT, [](int) { std::exit(EXIT_FAILURE); });
+                execute(code);
+            },
+            "evmone: EVM memory too large")
+            << code;
+    }
 }
 
 TEST_P(evm, mstore8_memory_cost)
@@ -190,7 +221,7 @@ struct
 
 TEST_P(evm, memory_access)
 {
-    rev = EVMC_EXPERIMENTAL;
+    rev = Revision::EXPERIMENTAL;
     // This test checks if instructions accessing memory properly respond with out-of-gas
     // error for combinations of memory offset and memory size arguments.
 
@@ -257,7 +288,7 @@ TEST_P(evm, memory_access)
 
 TEST_P(evm, mcopy)
 {
-    rev = EVMC_CANCUN;
+    rev = Revision::CANCUN;
     bytecode s;
     s += mstore(0, push(0x0123456789abcdef000000000000000000000000000000000000000000000000_u256)) +
          mcopy(32, 0, 8) + ret(32, 8);
@@ -308,7 +339,7 @@ TEST_P(evm, mcopy)
 
 TEST_P(evm, mcopy_memory_cost)
 {
-    rev = EVMC_CANCUN;
+    rev = Revision::CANCUN;
     const auto code = mcopy(0, 0, 1);
     execute(18, code);
     EXPECT_GAS_USED(EVMC_SUCCESS, 18);
