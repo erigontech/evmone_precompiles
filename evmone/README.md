@@ -18,7 +18,7 @@ The codebase of _evmone_ is optimized to provide fast and efficient execution of
 ### Characteristic of evmone
 
 1. Exposes the [EVMC] API.
-2. Requires C++20 standard.
+2. Requires C++23 standard.
 3. The [intx] library is used to provide 256-bit integer precision.
 4. The [ethash] library is used to provide Keccak hash function implementation
    needed for the special `KECCAK256` instruction.
@@ -35,7 +35,7 @@ The codebase of _evmone_ is optimized to provide fast and efficient execution of
 
 1. The _indirect call threading_ is the dispatch method used -
    a loaded EVM program is a table with pointers to functions implementing virtual instructions.
-2. The gas cost and stack requirements of block of instructions is precomputed 
+2. The gas cost and stack requirements of a block of instructions are precomputed 
    and applied once per block during execution.
 3. Performs extensive and expensive bytecode analysis before execution.
 
@@ -46,6 +46,7 @@ The codebase of _evmone_ is optimized to provide fast and efficient execution of
 
 evmone implements the [EVMC] API for Ethereum Virtual Machines.
 The evmone shared library can be loaded by an EVMC host application.
+To execute, the host application also needs a VM context, which only the C++ API creates: `evmone::create_vm_context()` in `evmone/evmone.hpp`.
 Prebuilt libraries are available from [Releases].
 evmone vendors EVMC (in `evmc/`); to be ABI compatible, the host application must use EVMC headers with the same ABI version (the vendored headers are in `evmc/include`).
 
@@ -87,7 +88,7 @@ To build the evmone EVMC module (shared library), test, and benchmark:
 Ethereum Precompiled Contracts (_precompiles_ for short) are implemented in two places:
 the core parts are in the `evmone_precompiles` library (`lib/evmone_precompiles`),
 and the dispatch is in the evmone state library (`test/state`),
-which is built with the evmone tools (`EVMONE_TOOLS`).
+which is built with the evmone tools (`EVMONE_TOOLS`) or without them (`EVMONE_TOOLING_LIBS`).
 Two CMake options switch a precompile to an external library instead:
 
 1. `EVMONE_PRECOMPILES_LIBSECP256K1=ON` uses [libsecp256k1] for `ecrecover`.
@@ -105,7 +106,7 @@ Docker images with evmone are available on Docker Hub:
 https://hub.docker.com/r/ethereum/evmone.
 
 Having the evmone shared library inside a docker is not very useful on its own,
-but the image can be used as the base of another one or you can run benchmarks 
+but the image can be used as the base of another one, or you can run benchmarks 
 with it.
 
 ```bash
@@ -128,8 +129,8 @@ Licensed under the [Apache License, Version 2.0].
 
 
 [@chfast]: https://github.com/chfast
-[appveyor]: https://ci.appveyor.com/project/chfast/evmone/branch/master
-[circleci]: https://circleci.com/gh/ethereum/evmone/tree/master
+[appveyor]: https://ci.appveyor.com/project/chfast/evmone/branch/main
+[circleci]: https://circleci.com/gh/ethereum/evmone/tree/main
 [codecov]: https://codecov.io/gh/ethereum/evmone/
 [codspeed]: https://app.codspeed.io/ipsilon/evmone
 [Apache License, Version 2.0]: LICENSE
@@ -144,8 +145,8 @@ Licensed under the [Apache License, Version 2.0].
 [Releases]: https://github.com/ethereum/evmone/releases
 [standard readme]: https://github.com/RichardLitt/standard-readme
 
-[appveyor badge]: https://img.shields.io/appveyor/ci/chfast/evmone/master.svg?logo=appveyor
-[circleci badge]: https://img.shields.io/circleci/project/github/ethereum/evmone/master.svg?logo=circleci
+[appveyor badge]: https://img.shields.io/appveyor/ci/chfast/evmone/main.svg?logo=appveyor
+[circleci badge]: https://img.shields.io/circleci/project/github/ethereum/evmone/main.svg?logo=circleci
 [codecov badge]: https://img.shields.io/codecov/c/github/ethereum/evmone.svg?logo=codecov
 [codspeed badge]: https://img.shields.io/endpoint?url=https://codspeed.io/badge.json
 [ethereum badge]: https://img.shields.io/badge/ethereum-EVM-informational.svg?logo=ethereum

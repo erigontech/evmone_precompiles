@@ -5,7 +5,9 @@
 include(LibraryTools)
 
 add_library(evmone
+    ${include_dir}/evmone/common.hpp
     ${include_dir}/evmone/evmone.h
+    ${include_dir}/evmone/evmone.hpp
     advanced_analysis.cpp
     advanced_analysis.hpp
     advanced_execution.cpp
@@ -22,6 +24,8 @@ add_library(evmone
     create_address.hpp
     delegation.cpp
     delegation.hpp
+    fatal_error.cpp
+    fatal_error.hpp
     instructions.hpp
     instructions_calls.cpp
     instructions_opcodes.hpp
@@ -33,12 +37,16 @@ add_library(evmone
     tracing.hpp
     vm.cpp
     vm.hpp
+    vm_context.cpp
+    vm_context.hpp
 )
-target_compile_features(evmone PUBLIC cxx_std_20)
+target_compile_features(evmone PUBLIC cxx_std_23)
 target_link_libraries(evmone PUBLIC evmc::evmc intx::intx PRIVATE evmone::precompiles)
 
-# Nested EVM calls recurse ~2.6 KB of stack per frame, too much for Windows' 1 MB default.
-target_link_options(evmone INTERFACE $<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>)
+# Nested EVM calls recurse ~2.6 KB of stack per frame (~17 KB in Debug),
+# too much for Windows' 1 MB default.
+target_link_options(evmone INTERFACE
+    $<$<CXX_COMPILER_ID:MSVC>:/STACK:$<IF:$<CONFIG:Debug>,33554432,8388608>>)
 
 target_include_directories(evmone PUBLIC
     $<BUILD_INTERFACE:${include_dir}>$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>

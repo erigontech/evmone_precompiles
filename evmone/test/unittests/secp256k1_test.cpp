@@ -7,7 +7,6 @@
 #include <test/utils/utils.hpp>
 
 using namespace evmone::crypto::secp256k1;
-using namespace evmc::literals;
 using namespace evmone::test;
 
 namespace
@@ -67,10 +66,10 @@ TEST(secp256k1, scalar_inv)
          })
     {
         ASSERT_LT(t, Curve::ORDER);
-        const auto a = n.to_mont(t);
+        const auto a = n.to_internal(t);
         const auto a_inv = n.inv(a);
         const auto p = n.mul(a, a_inv);
-        EXPECT_EQ(n.from_mont(p), 1) << hex(t);
+        EXPECT_EQ(n.from_internal(p), 1) << hex(t);
     }
 }
 
@@ -137,7 +136,7 @@ TEST(secp256k1, point_to_address)
     // Check if converting the point at infinity gives the known address.
     // https://www.google.com/search?q=0x3f17f1962B36e491b30A40b2405849e597Ba5FB5
     // https://etherscan.io/address/0x3f17f1962b36e491b30a40b2405849e597ba5fb5
-    EXPECT_EQ(to_address({}), 0x3f17f1962B36e491b30A40b2405849e597Ba5FB5_address);
+    EXPECT_EQ(hex(to_address({})), "3f17f1962b36e491b30a40b2405849e597ba5fb5");
 }
 
 TEST(crypto, secp256k1_hash_to_number)

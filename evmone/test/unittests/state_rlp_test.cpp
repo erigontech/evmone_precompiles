@@ -10,7 +10,7 @@
 #include <test/utils/utils.hpp>
 #include <bit>
 
-using namespace evmc::literals;
+using namespace evmone::literals;
 using namespace intx;
 using namespace evmone;
 using namespace evmone::test;
@@ -95,7 +95,7 @@ TEST(state_rlp, encode_account_with_balance)
 TEST(state_rlp, encode_storage_value)
 {
     const auto value = 0x00000000000000000000000000000000000000000000000000000000000001ff_bytes32;
-    const auto xvalue = rlp::encode(rlp::trim(value));
+    const auto xvalue = rlp::encode(rlp::trim(value.bytes));
     EXPECT_EQ(xvalue, "8201ff"_hex);
 }
 
@@ -503,8 +503,8 @@ TEST(state_rlp, tx_to_rlp_blob)
     tx.v = 1;
     tx.chain_id = 1;
     tx.max_blob_gas_price = 4;
-    tx.blob_hashes = {0x0111111111111111111111111111111111111111111111111111111111111111_bytes32,
-        0x0122222222222222222222222222222222222222222222222222222222222222_bytes32};
+    tx.blob_hashes = {0x0111111111111111111111111111111111111111111111111111111111111111_hash,
+        0x0122222222222222222222222222222222222222222222222222222222222222_hash};
 
     const auto rlp_rep = rlp::encode(tx);
     EXPECT_EQ(rlp_rep,
@@ -582,7 +582,7 @@ TEST(state_rlp, tx_to_rlp_blob_invalid_to_value)
     tx.data = "da"_hex;
     tx.access_list = {};
     tx.max_blob_gas_price = 7;
-    tx.blob_hashes = {0x0b_bytes32};
+    tx.blob_hashes = {0x0b_hash};
     tx.v = 1;
     tx.r = 9_u256;
     tx.s = 0xa_u256;

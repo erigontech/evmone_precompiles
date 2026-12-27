@@ -62,7 +62,7 @@ constexpr bool is_on_twisted_curve(const ecc::AffinePoint<E2>& p) noexcept
 /// This specialisation computes Frobenius and Frobenius^3
 /// TODO: add reference that it's exactly the same as untwist->frobenius->twist
 template <int P>
-constexpr ecc::ProjPoint<E2> endomorphism(const ecc::ProjPoint<E2>& p) noexcept
+constexpr ecc::JacobianPoint<E2> endomorphism(const ecc::JacobianPoint<E2>& p) noexcept
     requires(P == 1 || P == 3)
 {
     return {
@@ -76,7 +76,7 @@ constexpr ecc::ProjPoint<E2> endomorphism(const ecc::ProjPoint<E2>& p) noexcept
 /// over Fq^2 extended field.
 /// This specialisation computes Frobenius^2
 template <int P>
-constexpr ecc::ProjPoint<E2> endomorphism(const ecc::ProjPoint<E2>& p) noexcept
+constexpr ecc::JacobianPoint<E2> endomorphism(const ecc::JacobianPoint<E2>& p) noexcept
     requires(P == 2)
 {
     return {
@@ -118,18 +118,18 @@ template <int P>
 constexpr Fq12 endomorphism(const Fq12& f) noexcept
     requires(P == 1 || P == 3)
 {
-    return Fq12({
-        Fq6({
-            f.coeffs[0].coeffs[0].conjugate(),
-            f.coeffs[0].coeffs[1].conjugate() * FROBENIUS_COEFFS[P - 1][1],
-            f.coeffs[0].coeffs[2].conjugate() * FROBENIUS_COEFFS[P - 1][3],
-        }),
-        Fq6({
-            f.coeffs[1].coeffs[0].conjugate() * FROBENIUS_COEFFS[P - 1][0],
-            f.coeffs[1].coeffs[1].conjugate() * FROBENIUS_COEFFS[P - 1][2],
-            f.coeffs[1].coeffs[2].conjugate() * FROBENIUS_COEFFS[P - 1][4],
-        }),
-    });
+    return {
+        Fq6{
+            f[0][0].conjugate(),
+            f[0][1].conjugate() * FROBENIUS_COEFFS[P - 1][1],
+            f[0][2].conjugate() * FROBENIUS_COEFFS[P - 1][3],
+        },
+        Fq6{
+            f[1][0].conjugate() * FROBENIUS_COEFFS[P - 1][0],
+            f[1][1].conjugate() * FROBENIUS_COEFFS[P - 1][2],
+            f[1][2].conjugate() * FROBENIUS_COEFFS[P - 1][4],
+        },
+    };
 }
 
 /// Computes Frobenius operator for Fq12 field member values
@@ -138,57 +138,18 @@ template <int P>
 constexpr Fq12 endomorphism(const Fq12& f) noexcept
     requires(P == 2)
 {
-    return Fq12({
-        Fq6({
-            f.coeffs[0].coeffs[0],
-            f.coeffs[0].coeffs[1] * FROBENIUS_COEFFS[1][1],
-            f.coeffs[0].coeffs[2] * FROBENIUS_COEFFS[1][3],
-        }),
-        Fq6({
-            f.coeffs[1].coeffs[0] * FROBENIUS_COEFFS[1][0],
-            f.coeffs[1].coeffs[1] * FROBENIUS_COEFFS[1][2],
-            f.coeffs[1].coeffs[2] * FROBENIUS_COEFFS[1][4],
-        }),
-    });
-}
-
-/// Computes `P0 + P1` in Jacobian coordinates.
-/// P0 and P1 must not be the point at infinity, and must not be equal or negations of each other.
-constexpr ecc::ProjPoint<E2> add(
-    const ecc::ProjPoint<E2>& P0, const ecc::ProjPoint<E2>& P1) noexcept
-{
-    const auto& x0 = P0.x;
-    const auto& y0 = P0.y;
-    const auto& z0 = P0.z;
-
-    const auto& x1 = P1.x;
-    const auto& y1 = P1.y;
-    const auto& z1 = P1.z;
-
-    const auto z0_squared = z0 * z0;
-    const auto z0_cubed = z0 * z0_squared;
-
-    const auto z1_squared = z1 * z1;
-    const auto z1_cubed = z1 * z1_squared;
-
-    const auto U1 = x0 * z1_squared;
-    const auto U2 = x1 * z0_squared;
-    const auto S1 = y0 * z1_cubed;
-    const auto S2 = y1 * z0_cubed;
-    const auto H = U2 - U1;  // x1 * z0^2 - x0 * z1^2
-    const auto R = S2 - S1;  // y1 * z0^3 - y0 * z1 ^3
-
-    const auto H_squared = H * H;
-    const auto H_cubed = H * H_squared;
-    const auto R_squared = R * R;
-
-    const auto V = U1 * H_squared;
-
-    const auto X3 = R_squared - H_cubed - (V + V);
-    const auto Y3 = R * (V - X3) - S1 * H_cubed;
-    const auto Z3 = H * z0 * z1;
-
-    return {X3, Y3, Z3};
+    return {
+        Fq6{
+            f[0][0],
+            f[0][1] * FROBENIUS_COEFFS[1][1],
+            f[0][2] * FROBENIUS_COEFFS[1][3],
+        },
+        Fq6{
+            f[1][0] * FROBENIUS_COEFFS[1][0],
+            f[1][1] * FROBENIUS_COEFFS[1][2],
+            f[1][2] * FROBENIUS_COEFFS[1][4],
+        },
+    };
 }
 
 /// Applies `sqr` to `a` N times.
@@ -249,7 +210,7 @@ constexpr T pow_by_X(const T& a, SqrFn sqr, MulFn mul) noexcept
 }
 
 /// Multiplies the point `a` by X.
-constexpr ecc::ProjPoint<E2> operator*(const ecc::ProjPoint<E2>& a, X_t) noexcept
+constexpr ecc::JacobianPoint<E2> operator*(const ecc::JacobianPoint<E2>& a, X_t) noexcept
 {
     return pow_by_X(
         a, [](const auto& p) { return dbl(p); },
@@ -260,7 +221,7 @@ constexpr ecc::ProjPoint<E2> operator*(const ecc::ProjPoint<E2>& a, X_t) noexcep
 /// For more details see https://eprint.iacr.org/2022/348.pdf Example 1 from 3.1.2 Examples
 constexpr bool g2_subgroup_check(const ecc::AffinePoint<E2>& p_aff) noexcept
 {
-    const auto p = ecc::ProjPoint<E2>{p_aff};
+    const auto p = ecc::JacobianPoint<E2>{p_aff};
 
     const auto px = p * X;
     const auto px1 = add(px, p);
@@ -275,16 +236,21 @@ constexpr bool g2_subgroup_check(const ecc::AffinePoint<E2>& p_aff) noexcept
     return l == eee_2px;
 }
 
-/// Computes point Q doubling for twisted curve + line tangent (in untwisted Q) to
-/// the curve (not twisted curve) evaluated at point P
-/// Returns live evaluation coefficients (-t, tw, tvw)
+/// The coefficients of a line of the Miller loop. Its value at a point (x, y) of the curve is
+/// the sparse 𝔽q¹² element (t0·y, 0, 0) + (t1·x, t2, 0)·w, up to a factor in 𝔽q² that the final
+/// exponentiation removes.
 /// For more details see https://notes.ethereum.org/@ipsilon/Hkn2a2qk0
-constexpr ecc::ProjPoint<E2> lin_func_and_dbl(
-    const ecc::ProjPoint<E2>& Q, std::array<Fq2, 3>& t) noexcept
+struct Line
 {
-    const auto& x = Q.x;
-    const auto& y = Q.y;
-    const auto& z = Q.z;
+    Fq2 t0;
+    Fq2 t1;
+    Fq2 t2;
+};
+
+/// Doubles the point T on the twisted curve and returns the line tangent to the untwisted T.
+constexpr Line dbl_with_line(ecc::JacobianPoint<E2>& T) noexcept
+{
+    const auto& [x, y, z] = T;
 
     const auto y_squared = y * y;
     const auto x_squared = x * x;
@@ -300,36 +266,67 @@ constexpr ecc::ProjPoint<E2> lin_func_and_dbl(
     const auto N = y + z;
 
     const auto Xp = M * M - (S + S);
-    const auto Yp = M * (S - Xp) - (_4y_4 + _4y_4);
-    const auto Zp = N * N - y_squared - z_squared;  // 2yz = (y+z)^2 - y^2 - z^2
+    // Yp and Zp are the negated coordinates of the doubled point, which is the same point in
+    // Jacobian coordinates. This negates t0, so that the Line value at P is the tangent's value.
+    const auto Yp = (_4y_4 + _4y_4) - M * (S - Xp);
+    const auto Zp = y_squared + z_squared - N * N;  // −2yz = y² + z² − (y+z)²
 
-    t[0] = Zp * z_squared;
-    t[1] = M * z_squared;
-    t[2] = R - M * x;
-
-    return ecc::ProjPoint<E2>{Xp, Yp, Zp};
+    const Line line{Zp * z_squared, M * z_squared, R - M * x};
+    T = {Xp, Yp, Zp};
+    return line;
 }
 
-/// Computes points P0 and P1 addition for twisted curve + line defined by untwisted P1 and P2
-/// points on the curve (not twisted curve) evaluated at point P. Formula is simplified for P1.z
-/// == 1. For more details see https://notes.ethereum.org/@ipsilon/Hkn2a2qk0
-[[nodiscard]] constexpr ecc::ProjPoint<E2> lin_func_and_add(
-    const ecc::ProjPoint<E2>& P0, const ecc::AffinePoint<E2>& P1, std::array<Fq2, 3>& t) noexcept
+/// The line through the untwisted points T and Q, with the terms H and R that the addition
+/// T + Q needs as well.
+struct AdditionLine
 {
-    const auto& x0 = P0.x;
-    const auto& y0 = P0.y;
-    const auto& z0 = P0.z;
+    Line line;
+    Fq2 H;  ///< Q.x·T.z² − T.x
+    Fq2 R;  ///< Q.y·T.z³ − T.y
+};
 
-    const auto& x1 = P1.x;
-    const auto& y1 = P1.y;
+/// Computes the AdditionLine of the points T and Q. Requires T ≠ ±Q.
+[[gnu::always_inline]] constexpr AdditionLine addition_line(
+    const ecc::JacobianPoint<E2>& T, const ecc::AffinePoint<E2>& Q) noexcept
+{
+    const auto& [x0, y0, z0] = T;
+    const auto& [x1, y1] = Q;
 
     const auto z0_squared = z0 * z0;
     const auto z0_cubed = z0 * z0_squared;
 
     const auto U2 = x1 * z0_squared;
     const auto S2 = y1 * z0_cubed;
-    const auto H = U2 - x0;  // x1 * z0^2 - x0 * z1^2
-    const auto R = S2 - y0;  // y1 * z0^3 - y0 * z1^3
+    const auto H = U2 - x0;
+    const auto R = S2 - y0;
+
+    // T ≠ ±Q is an invariant of the Miller loop: T = [m]Q with 1 < m < r for Q of the prime
+    // order r. Otherwise H = 0 gives the zero line and the pairing check silently fails.
+    assert(H != Fq2{});
+
+    return {
+        {
+            -H * z0_cubed,   // = x0·z0³ − U2·z0³
+            R * z0_squared,  // = S2·z0² − y0·z0²
+            y0 * U2 - x0 * S2,
+        },
+        H,
+        R,
+    };
+}
+
+/// Returns the line through the untwisted points T and Q.
+constexpr Line line_through(const ecc::JacobianPoint<E2>& T, const ecc::AffinePoint<E2>& Q) noexcept
+{
+    return addition_line(T, Q).line;
+}
+
+/// Adds the affine point Q to the point T on the twisted curve and returns the line through
+/// the untwisted T and Q.
+constexpr Line add_with_line(ecc::JacobianPoint<E2>& T, const ecc::AffinePoint<E2>& Q) noexcept
+{
+    const auto& [x0, y0, z0] = T;
+    const auto [line, H, R] = addition_line(T, Q);
 
     const auto H_squared = H * H;
     const auto H_cubed = H * H_squared;
@@ -341,59 +338,29 @@ constexpr ecc::ProjPoint<E2> lin_func_and_dbl(
     const auto Y3 = R * (V - X3) - y0 * H_cubed;
     const auto Z3 = H * z0;
 
-    t[0] = -H * z0_cubed;   // = x0·z0³ − U2·z0³
-    t[1] = R * z0_squared;  // = S2·z0² − y0·z0²
-    t[2] = y0 * U2 - x0 * S2;
-
-    return ecc::ProjPoint<E2>{X3, Y3, Z3};
-}
-
-/// Computes points P0 and P1 addition for twisted curve + line defined by untwisted P1 and P2
-/// points on the curve (not twisted curve) evaluated at point P. Formula is simplified for P1.z
-/// == 1. For more details see https://notes.ethereum.org/@ipsilon/Hkn2a2qk0
-constexpr void lin_func(
-    const ecc::ProjPoint<E2>& P0, const ecc::AffinePoint<E2>& P1, std::array<Fq2, 3>& t) noexcept
-{
-    const auto& x0 = P0.x;
-    const auto& y0 = P0.y;
-    const auto& z0 = P0.z;
-
-    const auto& x1 = P1.x;
-    const auto& y1 = P1.y;
-
-    const auto z0_squared = z0 * z0;
-    const auto z0_cubed = z0 * z0_squared;
-
-    const auto U2 = x1 * z0_squared;
-    const auto S2 = y1 * z0_cubed;
-
-    t[0] = (x0 - U2) * z0_cubed;    // = x0·z0³ − U2·z0³
-    t[1] = (S2 - y0) * z0_squared;  // = S2·z0² − y0·z0²
-    t[2] = y0 * U2 - x0 * S2;
+    T = {X3, Y3, Z3};
+    return line;
 }
 
 /// Computes f^2 for f in Fq12. For more ref https://eprint.iacr.org/2010/354.pdf Algorithm 22
 [[nodiscard]] constexpr Fq12 square(const Fq12& f) noexcept
 {
-    const auto& a0 = f.coeffs[0];
-    const auto& a1 = f.coeffs[1];
-    auto c0 = a0 - a1;
-    auto c3 = a0 - Fq6({a1.coeffs[2] * ksi, a1.coeffs[0], a1.coeffs[1]});
-    auto c2 = a0 * a1;
-    c0 = c0 * c3 + c2;
-    const auto c1 = c2 + c2;
-    c2 = Fq6({c2.coeffs[2] * ksi, c2.coeffs[0], c2.coeffs[1]});
-    c0 = c0 + c2;
-
-    return Fq12({c0, c1});
+    // (a0 + a1·w)² = (a0² + γ·a1²) + 2·a0·a1·w, where γ = w² = v,
+    // and a0² + γ·a1² = (a0 − a1)·(a0 − γ·a1) + a0·a1 + γ·a0·a1.
+    const auto& [a0, a1] = f;
+    const auto a0_minus_a1 = a0 - a1;
+    const auto a0_minus_gamma_a1 = a0 - GAMMA * a1;
+    const auto a0a1 = a0 * a1;
+    const auto c0 = a0_minus_a1 * a0_minus_gamma_a1 + a0a1 + GAMMA * a0a1;
+    const auto c1 = a0a1 + a0a1;
+    return {c0, c1};
 }
 
 /// Computes `a^2` for `a` from `Fq^4 = Fq^2[V](V^2 - ksi)` where `V` is from Fq^2 extended field.
 /// For more reference see https://eprint.iacr.org/2010/354.pdf Algorithm 9
 constexpr std::pair<Fq2, Fq2> fq4_square(const std::pair<Fq2, Fq2>& a) noexcept
 {
-    const auto& a0 = a.first;
-    const auto& a1 = a.second;
+    const auto& [a0, a1] = a;
 
     const auto t0 = a0 * a0;
     const auto t1 = a1 * a1;
@@ -409,16 +376,9 @@ constexpr std::pair<Fq2, Fq2> fq4_square(const std::pair<Fq2, Fq2>& a) noexcept
 /// where `p` is FieldPrime. This holds after the easy part of the final exponentiation.
 constexpr Fq12 cyclotomic_square(const Fq12& c) noexcept
 {
-    const auto& g = c.coeffs[0];
-    const auto& h = c.coeffs[1];
-
-    const auto& g0 = g.coeffs[0];
-    const auto& g1 = g.coeffs[1];
-    const auto& g2 = g.coeffs[2];
-
-    const auto& h0 = h.coeffs[0];
-    const auto& h1 = h.coeffs[1];
-    const auto& h2 = h.coeffs[2];
+    const auto& [g, h] = c;
+    const auto& [g0, g1, g2] = g;
+    const auto& [h0, h1, h2] = h;
 
     const auto [t00, t11] = fq4_square({g0, h1});
     const auto [t01, t12] = fq4_square({h0, g2});  // Typo in paper t01 <-> t12
@@ -434,7 +394,7 @@ constexpr Fq12 cyclotomic_square(const Fq12& c) noexcept
     const auto c11 = h1 + h1 + t11 + t11 + t11;
     const auto c12 = h2 + h2 + t12 + t12 + t12;
 
-    return Fq12({Fq6({c00, c01, c02}), Fq6({c10, c11, c12})});
+    return {Fq6{c00, c01, c02}, Fq6{c10, c11, c12}};
 }
 
 /// Computes `a^X` where `X` is the curve seed parameter

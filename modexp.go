@@ -5,7 +5,7 @@
 package evmone
 
 /*
-#cgo CXXFLAGS: -std=c++20
+#cgo CXXFLAGS: -std=c++23
 #cgo CXXFLAGS: -I./intx/include
 #cgo CXXFLAGS: -I./evmone/include
 #cgo CXXFLAGS: -I./evmone/lib/evmone_precompiles
